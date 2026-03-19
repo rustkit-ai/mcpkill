@@ -192,7 +192,11 @@ async fn main() -> Result<()> {
             Ok(())
         }
 
-        Some(Commands::Install { name, scope, target }) => {
+        Some(Commands::Install {
+            name,
+            scope,
+            target,
+        }) => {
             if target.is_empty() {
                 eprintln!("Usage: mcpkill install <NAME> -- <CMD> [ARGS...]");
                 eprintln!("Example: mcpkill install context7 -- npx -y @upstash/context7-mcp");

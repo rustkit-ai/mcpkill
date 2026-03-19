@@ -15,9 +15,7 @@ impl Embedder {
         if !model_is_cached() {
             let dir = std::env::var("FASTEMBED_CACHE_DIR")
                 .unwrap_or_else(|_| ".fastembed_cache".to_string());
-            eprintln!(
-                "[mcpkill] First run: downloading embedding model (~23 MB) to {dir} …"
-            );
+            eprintln!("[mcpkill] First run: downloading embedding model (~23 MB) to {dir} …");
         }
 
         let model =
@@ -43,8 +41,8 @@ impl Embedder {
 /// fastembed stores models under `$FASTEMBED_CACHE_DIR/models--Qdrant--all-MiniLM-L6-v2-onnx/`
 /// (defaulting to `.fastembed_cache/` relative to the current directory when the env var is unset).
 pub fn model_is_cached() -> bool {
-    let cache_dir = std::env::var("FASTEMBED_CACHE_DIR")
-        .unwrap_or_else(|_| ".fastembed_cache".to_string());
+    let cache_dir =
+        std::env::var("FASTEMBED_CACHE_DIR").unwrap_or_else(|_| ".fastembed_cache".to_string());
     let model_dir = format!("{cache_dir}/models--Qdrant--all-MiniLM-L6-v2-onnx");
     std::path::Path::new(&model_dir).exists()
 }

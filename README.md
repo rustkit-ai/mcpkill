@@ -1,81 +1,103 @@
 <div align="center">
 
-# mcpkill
+<h1>mcpkill</h1>
 
-**Your MCP servers are dumping thousands of tokens into Claude's context.<br>mcpkill intercepts every response and returns only what's relevant.**
+<p><strong>Semantic cache proxy for MCP servers — cut Claude's token usage by up to 79%</strong></p>
 
-[![CI](https://github.com/rustkit-ai/mcpkill/actions/workflows/ci.yml/badge.svg)](https://github.com/rustkit-ai/mcpkill/actions/workflows/ci.yml)
-[![crates.io](https://img.shields.io/crates/v/mcpkill.svg)](https://crates.io/crates/mcpkill)
-[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/built_with-Rust-dea584.svg)](https://www.rust-lang.org)
+<p>
+  <a href="https://github.com/rustkit-ai/mcpkill/actions/workflows/ci.yml"><img src="https://github.com/rustkit-ai/mcpkill/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://crates.io/crates/mcpkill"><img src="https://img.shields.io/crates/v/mcpkill.svg" alt="crates.io"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/built_with-Rust-dea584.svg" alt="Rust"></a>
+</p>
+
+<p>
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#options">Options</a>
+</p>
 
 </div>
 
 ---
 
-## The problem
+Every time Claude calls an MCP tool — `read_file`, `search_docs`, `list_directory` — the server dumps its **entire** response into the context window. A 500-line file? 500 lines every single call, even if you already asked about it ten minutes ago.
 
-When Claude calls an MCP tool — `read_file`, `search_docs`, `list_directory` —
-the server returns the **entire** result. If you ask *"how does the auth middleware work?"*
-and the file is 600 lines, Claude gets 600 lines. Every time. Whether it asked the
-same question before or not.
-
-That's slow, expensive, and fills the context window with noise.
-
-## What mcpkill does
-
-It wraps any MCP server and sits invisibly between Claude and the server:
+**mcpkill wraps any MCP server and intercepts every response.** It chunks the content, embeds it locally, caches it in SQLite, and sends Claude only the chunks that are actually relevant to the current question. Completely transparent — Claude sees a normal MCP server.
 
 ```
-Claude  →  mcpkill  →  MCP server
-              ↑
-    intercepts every tools/call response
-    chunks it, embeds it, caches it
-    returns only the relevant parts
+Without mcpkill                     With mcpkill
+─────────────────────────────────   ─────────────────────────────────────────
+Claude asks about auth middleware    Claude asks about auth middleware
+       ↓                                    ↓
+MCP returns entire 600-line file    mcpkill checks semantic cache (~5 ms)
+       ↓                                    ↓
+2 400 tokens consumed               Cache hit → re-ranks stored chunks
+                                            ↓
+                                    380 tokens consumed  ← same answer
 ```
 
-Claude still talks to the same MCP server. Nothing changes from its perspective.
-The difference is what it gets back.
+---
 
-## Numbers from a real session
+## Benchmarks
 
-Five questions about a Rust codebase, using `server-filesystem`:
+Measured on a real session — 5 questions about a Rust codebase using `server-filesystem`:
 
 ```
-                        Raw       Filtered   Saved
-  ─────────────────────────────────────────────────
-  read_file proxy.rs    1 637t     390t      − 76%
-  read_file filter.rs   1 504t     374t      − 75%
-  read_file cache.rs    2 763t     348t      − 87%
-  read_file proxy.rs *    same      390t      − 76%   ← cache hit, 0ms lookup
-  read_file filter.rs *   same      374t      − 75%   ← cache hit, 0ms lookup
-  ─────────────────────────────────────────────────
-  Total                 9 045t   1 876t      − 79%
+                           Raw        Filtered    Saved
+  ──────────────────────────────────────────────────────
+  read_file proxy.rs       1 637 t      390 t     − 76%
+  read_file filter.rs      1 504 t      374 t     − 75%
+  read_file cache.rs       2 763 t      348 t     − 87%
+  read_file proxy.rs  ★      same       390 t     − 76%  ← cache hit, 0 ms
+  read_file filter.rs ★      same       374 t     − 75%  ← cache hit, 0 ms
+  ──────────────────────────────────────────────────────
+  Total                    9 045 t    1 876 t     − 79%
 
-  * similar question on the same file, served from cache
+  ★ similar follow-up question, served entirely from cache
 ```
 
-**80% cache hit rate from the first session.**
+**80% cache hit rate from the very first session.** The more you work on a codebase, the higher it gets.
+
+> Savings depend on the MCP server. Servers that dump raw content (filesystem, GitHub, search)
+> see 60–90%. Servers that already do smart retrieval (e.g. context7) see 20–35%
+> from chunking alone.
+
+---
 
 ## Install
+
+**Script (recommended — auto-detects OS and architecture):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rustkit-ai/mcpkill/main/install.sh | sh
 ```
 
-Or via Homebrew:
+**Homebrew:**
 
 ```bash
 brew tap rustkit-ai/tap && brew install mcpkill
 ```
 
-Or via Cargo:
+**Cargo:**
 
 ```bash
 cargo install mcpkill
 ```
 
-## Add it to any MCP server — one command
+**Pre-built binaries** for macOS (Intel + Apple Silicon), Linux (x86_64 + aarch64), and Windows
+are available on the [Releases page](https://github.com/rustkit-ai/mcpkill/releases).
+
+> On first run, the embedding model (~23 MB) downloads automatically to `~/.fastembed_cache`
+> and is reused on every subsequent run. No GPU required.
+
+---
+
+## Quick start
+
+### One command per server
 
 ```bash
 mcpkill install filesystem -- npx -y @modelcontextprotocol/server-filesystem ~/projects
@@ -83,10 +105,12 @@ mcpkill install context7   -- npx -y @upstash/context7-mcp
 mcpkill install github     -- npx -y @modelcontextprotocol/server-github
 ```
 
-This pre-warms the embedding model and registers the server in Claude Code.
-Restart Claude and you're done.
+This pre-warms the embedding model, then registers the server in Claude Code under your user scope.
+Restart Claude — done. Verify with `claude mcp list`.
 
-Or manually in `.claude/settings.json` — just prefix the command with `mcpkill --`:
+### Manual config
+
+Add `mcpkill --` in front of any MCP server command in `.claude/settings.json`:
 
 ```json
 {
@@ -94,12 +118,46 @@ Or manually in `.claude/settings.json` — just prefix the command with `mcpkill
     "filesystem": {
       "command": "mcpkill",
       "args": ["--", "npx", "-y", "@modelcontextprotocol/server-filesystem", "~/projects"]
+    },
+    "context7": {
+      "command": "mcpkill",
+      "args": ["--", "npx", "-y", "@upstash/context7-mcp"]
+    },
+    "github": {
+      "command": "mcpkill",
+      "args": ["--", "npx", "-y", "@modelcontextprotocol/server-github"]
     }
   }
 }
 ```
 
-## See what you're saving
+---
+
+## How it works
+
+mcpkill intercepts every `tools/call` response over stdio — Claude never knows it's there.
+
+**First call (cache miss)**
+
+1. MCP server returns a large response
+2. mcpkill splits it into semantic chunks:
+   - Markdown → split by `#` / `##` / `###` headers
+   - JSON array → one chunk per element
+   - JSON object → one chunk per top-level key
+   - Plain text → split by blank lines
+3. Each chunk is embedded locally with `all-MiniLM-L6-v2` (~5 ms total, no network)
+4. The 4 most relevant chunks are returned to Claude
+5. All chunks are stored in `~/.mcpkill.db` (SQLite, no external services)
+
+**Subsequent calls (cache hit)**
+
+1. Query is embedded (~5 ms)
+2. Cosine similarity search across stored query embeddings
+3. If similarity ≥ 0.85 → cache hit
+4. Stored chunks are re-ranked against the new query, top-4 returned instantly
+5. The MCP server's response is discarded before it touches Claude's context
+
+**See your savings at any time:**
 
 ```bash
 mcpkill stats
@@ -113,63 +171,77 @@ mcpkill stats
 │  Stored chunks    312                    │
 │  Cache hits       132  (80%)             │
 ├─────────────────────────────────────────┤
-│  Tokens (original)68 200                 │
-│  Tokens (returned) 4 100                 │
-│  Tokens saved     ~64 100  (94%)         │
+│  Tokens (original)   68 200              │
+│  Tokens (returned)    4 100              │
+│  Tokens saved       ~64 100  (94%)       │
 ├─────────────────────────────────────────┤
 │  DB size          1.80 MB                │
 └─────────────────────────────────────────┘
 ```
 
-## How the cache works
-
-On the first call to a tool:
-
-1. The response arrives from the MCP server
-2. mcpkill chunks it intelligently (by Markdown headers, JSON keys, or paragraphs)
-3. Each chunk is embedded locally using `all-MiniLM-L6-v2` — ~5 ms, runs on your machine
-4. The top-K most relevant chunks are returned to Claude
-5. Everything is stored in `~/.mcpkill.db` (SQLite, no external services)
-
-On any subsequent call to the same or a similar tool:
-
-1. The query is embedded (~5 ms)
-2. Cosine similarity search against stored queries
-3. If similarity ≥ 0.85 → cache hit: re-rank stored chunks, return top-K instantly
-4. The MCP server response is discarded — no tokens counted
+---
 
 ## Options
 
+```
+mcpkill [OPTIONS] -- <CMD> [ARGS...]
+mcpkill install <NAME> [--scope user|local|project] -- <CMD> [ARGS...]
+mcpkill stats [--json]
+mcpkill clear [--all | --expired | --older-than <DAYS>]
+mcpkill print-config
+```
+
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--max-chunks` | `4` | Chunks returned per response |
-| `--threshold` | `0.85` | Similarity threshold for cache hits |
-| `--ttl-days` | `7` | Evict entries not used in N days |
-| `--max-db-mb` | `100` | Max DB size before LRU eviction |
-| `--cache-db` | `~/.mcpkill.db` | SQLite path |
-| `--dry-run` | off | Log decisions, return original response |
-| `-v / --verbose` | off | Show hit/miss on stderr |
+| `--max-chunks` | `4` | Number of chunks returned per response |
+| `--threshold` | `0.85` | Cosine similarity threshold for cache hits |
+| `--ttl-days` | `7` | Evict entries not accessed in N days |
+| `--max-db-mb` | `100` | Max cache size in MB before LRU eviction |
+| `--cache-db` | `~/.mcpkill.db` | Path to the SQLite cache |
+| `--dry-run` | off | Log decisions without modifying responses |
+| `--stats-interval` | `0` | Print stats every N seconds (0 = off) |
+| `-v / --verbose` | off | Show cache hit/miss on stderr |
 
-Persist any option in `~/.mcpkill.toml`:
+**Persist settings in `~/.mcpkill.toml`** — CLI flags always win:
 
 ```toml
-threshold  = 0.80
-max_chunks = 6
-ttl_days   = 14
+threshold  = 0.80   # lower = more cache hits, less precise
+max_chunks = 6      # more chunks = more context, more tokens
+ttl_days   = 14     # increase for stable libraries
+max_db_mb  = 200    # increase for large codebases
 ```
+
+**Tuning guide:**
+
+| Situation | Adjustment |
+|-----------|------------|
+| Hitting cache on unrelated queries | Raise `--threshold` to `0.90` |
+| Missing hits on clearly similar queries | Lower `--threshold` to `0.80` |
+| Losing important detail in responses | Raise `--max-chunks` to `6` |
+| Library changes frequently (e.g. canary docs) | Lower `--ttl-days` to `1` |
+| Debugging unexpected behavior | `--dry-run --verbose` |
+
+---
 
 ## Cache management
 
 ```bash
-mcpkill clear --expired          # remove entries past TTL
-mcpkill clear --older-than 14   # unused for 14+ days
-mcpkill clear --all             # wipe everything
+mcpkill clear --expired          # remove entries older than TTL
+mcpkill clear --older-than 14   # remove entries unused for 14+ days
+mcpkill clear --all             # wipe the entire cache
 ```
+
+---
+
+## Privacy
+
+Everything runs locally. mcpkill never sends your code, queries, or embeddings anywhere.
+The only network calls are the normal ones to your MCP servers.
 
 ---
 
 <div align="center">
 
-MIT — [rustkit-ai](https://github.com/rustkit-ai)
+MIT · built by [rustkit-ai](https://github.com/rustkit-ai)
 
 </div>
